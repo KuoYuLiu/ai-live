@@ -69,6 +69,43 @@ with sync_playwright() as pw:
         host.locator('#export').click()
     rows = list(csv.reader(io.StringIO(Path(download.value.path()).read_text(encoding='utf-8-sig'))))
     assert len(rows) == 3 and rows[1][0:2] == ['1', '1'] and json.loads(rows[2][2]) == [0, 1]
+    host.get_by_text('選題與進階控制', exact=True).click()
+
+    def open_question(kind):
+        index = next(i for i, item in enumerate(bank) if item['type'] == kind)
+        host.locator('#questions button').nth(index).click()
+        host.locator('#open').click()
+        expect(host.locator('#current h2')).to_have_text(bank[index]['prompt'])
+        expect(student.locator('#vote')).to_be_visible(timeout=12000)
+
+    open_question('open')
+    host.locator('#latejoin summary').click()
+    expect(host.locator('#joininfo svg')).to_be_visible()
+    expect(host.locator('#joininfo')).to_contain_text('星星1256')
+    host.locator('#latejoin summary').click()
+    student.locator('#answer').fill('先比對資料來源')
+    student.locator('#vote button').click()
+    expect(student.get_by_text('✓ 已成功提交')).to_be_visible()
+    host.locator('#finish').click()
+    expect(host.locator('#current')).to_contain_text('本輪有效回答 0 份')
+    host.get_by_text('審核文字回答（投影前請先遮蔽畫面）', exact=True).click()
+    host.locator('#pending').get_by_role('button', name='通過').click()
+    expect(host.locator('#current')).to_contain_text('先比對資料來源')
+    open_question('double')
+    for round_index in (0, 1):
+        if round_index:
+            host.locator('#second').click()
+            expect(student.locator('#vote')).to_be_visible(timeout=12000)
+        student.locator('.choice').nth(round_index).click()
+        student.locator('#vote button').click()
+        expect(student.get_by_text('✓ 已成功提交')).to_be_visible()
+        host.locator('#finish').click()
+        expect(host.locator('.barrow').nth(round_index)).to_contain_text('1 · 100%')
+    expect(host.locator('.barrow').first).to_contain_text('第一輪 1 票')
+    host.locator('#sound').click()
+    expect(host.locator('#sound')).to_contain_text('開')
+    host.locator('#sound').click()
+    expect(host.locator('#sound')).to_contain_text('關')
     assert host.url == base+'?role=host'
     browser.close()
     print('PASS real isolated host login, preset import/export, event creation, student join, single and multiple votes, reveal, next, report, CSV.')
