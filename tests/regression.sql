@@ -1,0 +1,32 @@
+begin;
+do $$
+declare c text; r jsonb; v text:=repeat('a',64); p jsonb; denied boolean;
+begin
+perform set_config('request.jwt.claims','{"sub":"11111111-1111-4111-8111-111111111111","role":"authenticated","is_anonymous":false}',true);
+r:=public.ai_live('create','{"title":"Temporary regression test","bank":[{"type":"single","prompt":"Q1","options":["A","B"]},{"type":"open","prompt":"Q2"},{"type":"double","prompt":"Q3","options":["A","B"]}]}'::jsonb);
+c:=r->>'code'; p:=jsonb_build_object('code',c);
+perform public.ai_live('control',p||'{"action":"open","index":0}');
+perform set_config('request.jwt.claims','{"role":"anon"}',true);
+r:=public.ai_live('state',p||jsonb_build_object('voter',v)); if r->>'open'<>'true' then raise exception 'state failed'; end if;
+r:=public.ai_live('vote',p||jsonb_build_object('index',0,'phase',1,'voter',v,'answer',jsonb_build_array(0))); if r->>'duplicate'<>'false' then raise exception 'first vote failed'; end if;
+r:=public.ai_live('vote',p||jsonb_build_object('index',0,'phase',1,'voter',v,'answer',jsonb_build_array(1))); if r->>'duplicate'<>'true' then raise exception 'duplicate failed'; end if;
+denied:=false; begin perform public.ai_live('control',p||'{"action":"close"}'); exception when insufficient_privilege then denied:=true; end; if not denied then raise exception 'anonymous control allowed'; end if;
+r:=public.ai_live('screen',p); if r ? 'counts' then raise exception 'hidden result leaked'; end if;
+perform set_config('request.jwt.claims','{"sub":"22222222-2222-4222-8222-222222222222","role":"authenticated"}',true);
+denied:=false; begin perform public.ai_live('host',p); exception when insufficient_privilege then denied:=true; end; if not denied then raise exception 'other host allowed'; end if;
+perform set_config('request.jwt.claims','{"sub":"11111111-1111-4111-8111-111111111111","role":"authenticated"}',true);
+perform public.ai_live('control',p||'{"action":"reveal"}'); r:=public.ai_live('screen',p); if (r->>'total')::int<>1 or (r->'counts'->0->>'count')::int<>1 then raise exception 'aggregate failed'; end if;
+perform public.ai_live('control',p||'{"action":"open","index":1}');
+perform public.ai_live('vote',p||jsonb_build_object('index',1,'phase',1,'voter',v,'answer','test text'));
+perform public.ai_live('control',p||'{"action":"reveal"}'); r:=public.ai_live('screen',p); if (r->>'total')::int<>0 then raise exception 'moderation leak'; end if;
+r:=public.ai_live('host',p); perform public.ai_live('moderate',p||jsonb_build_object('id',r->'pending'->0->>'id','approval','approved'));
+r:=public.ai_live('screen',p); if (r->>'total')::int<>1 then raise exception 'approval failed'; end if;
+perform public.ai_live('control',p||'{"action":"open","index":2}');
+perform public.ai_live('vote',p||jsonb_build_object('index',2,'phase',1,'voter',v,'answer',jsonb_build_array(0)));
+perform public.ai_live('control',p||'{"action":"second"}');
+perform public.ai_live('vote',p||jsonb_build_object('index',2,'phase',2,'voter',v,'answer',jsonb_build_array(1)));
+perform public.ai_live('control',p||'{"action":"reveal"}'); r:=public.ai_live('screen',p); if (r->'counts'->0->>'first')::int<>1 or (r->'counts'->1->>'count')::int<>1 then raise exception 'double vote failed'; end if;
+r:=public.ai_live('export',p); if jsonb_array_length(r)<>4 then raise exception 'export failed'; end if;
+end $$;
+select 'PASS: creation, state, vote, duplicate, anonymous and cross-owner authorization, hidden results, aggregation, moderation, double vote, export' as result;
+rollback;
