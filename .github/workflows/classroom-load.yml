@@ -2,21 +2,49 @@ name: Classroom load acceptance
 on:
   workflow_dispatch:
   push:
-    paths:
-      - 'tests/start-acceptance.txt'
+    paths: ['tests/start-acceptance.txt']
 permissions:
   contents: read
 concurrency:
   group: classroom-load
   cancel-in-progress: false
 jobs:
-  classroom:
+  interface:
     runs-on: ubuntu-latest
-    timeout-minutes: 110
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - name: Run classroom load
-        env:
-          LOAD_EMAIL: ${{ secrets.AILIVE_TEST_EMAIL }}
-          LOAD_PASSWORD: ${{ secrets.AILIVE_TEST_PASSWORD }}
-        run: node tests/load.mjs
+      - run: pip install playwright==1.56.0
+      - name: Exercise teacher and student screens
+        run: |
+          python -m http.server 8765 --bind 127.0.0.1 >/dev/null 2>&1 &
+          python tests/browser_smoke.py
+  classroom:
+    runs-on: ubuntu-latest
+    timeout-minutes: 115
+    env:
+      LOAD_EMAIL: ${{ secrets.AILIVE_TEST_EMAIL }}
+      LOAD_PASSWORD: ${{ secrets.AILIVE_TEST_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare isolated Supabase when hosted test credentials are absent
+        if: env.LOAD_EMAIL == '' && env.LOAD_PASSWORD == ''
+        run: |
+          npx --yes supabase@2.79.2 init
+          npx --yes supabase@2.79.2 start -x studio,storage-api,imgproxy,edge-runtime,realtime,logflare,vector,supavisor,postgres-meta >/dev/null
+          eval "$(npx --yes supabase@2.79.2 status -o env 2>/dev/null | grep -E '^(API_URL|ANON_KEY|DB_URL|SERVICE_ROLE_KEY)=')"
+          for sql in database/schema.sql database/002_rpc_fix.sql database/003_classroom.sql; do psql "$DB_URL" -v ON_ERROR_STOP=1 -f "$sql"; done
+          password="$(openssl rand -hex 32)"
+          echo "::add-mask::$password"
+          email="load@example.test"
+          jq -n --arg e "$email" --arg p "$password" '{email:$e,password:$p,email_confirm:true}' | curl -fsS -o /dev/null -X POST "$API_URL/auth/v1/admin/users" -H "apikey: $SERVICE_ROLE_KEY" -H "Authorization: Bearer $SERVICE_ROLE_KEY" -H 'Content-Type: application/json' --data-binary @-
+          echo "TEST_URL=$API_URL" >> "$GITHUB_ENV"
+          echo "TEST_KEY=$ANON_KEY" >> "$GITHUB_ENV"
+          echo "LOAD_EMAIL=$email" >> "$GITHUB_ENV"
+          echo "LOAD_PASSWORD=$password" >> "$GITHUB_ENV"
+      - run: node tests/load.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: classroom-load-result
+          path: load-result.json

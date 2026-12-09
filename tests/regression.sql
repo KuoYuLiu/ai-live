@@ -7,6 +7,7 @@ r:=public.ai_live('create','{"title":"Temporary regression test","bank":[{"type"
 c:=r->>'code'; p:=jsonb_build_object('code',c);
 perform public.ai_live('control',p||'{"action":"open","index":0}');
 perform set_config('request.jwt.claims','{"role":"anon"}',true);
+perform public.ai_live('join',p||jsonb_build_object('voter',v,'nickname','星星1234'));
 r:=public.ai_live('state',p||jsonb_build_object('voter',v)); if r->>'open'<>'true' then raise exception 'state failed'; end if;
 r:=public.ai_live('vote',p||jsonb_build_object('index',0,'phase',1,'voter',v,'answer',jsonb_build_array(0))); if r->>'duplicate'<>'false' then raise exception 'first vote failed'; end if;
 r:=public.ai_live('vote',p||jsonb_build_object('index',0,'phase',1,'voter',v,'answer',jsonb_build_array(1))); if r->>'duplicate'<>'true' then raise exception 'duplicate failed'; end if;
