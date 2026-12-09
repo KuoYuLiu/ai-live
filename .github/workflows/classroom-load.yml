@@ -1,0 +1,22 @@
+name: Classroom load acceptance
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'tests/start-acceptance.txt'
+permissions:
+  contents: read
+concurrency:
+  group: classroom-load
+  cancel-in-progress: false
+jobs:
+  classroom:
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run classroom load
+        env:
+          LOAD_EMAIL: ${{ secrets.AILIVE_TEST_EMAIL }}
+          LOAD_PASSWORD: ${{ secrets.AILIVE_TEST_PASSWORD }}
+        run: node tests/load.mjs
