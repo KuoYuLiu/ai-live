@@ -1,1 +1,2 @@
 500 students, 20 questions, 90 minutes of active classroom time.
+Use the published Supabase CLI v2.79.0 in the isolated runner.

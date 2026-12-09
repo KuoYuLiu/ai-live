@@ -30,9 +30,9 @@ jobs:
       - name: Prepare isolated Supabase when hosted test credentials are absent
         if: env.LOAD_EMAIL == '' && env.LOAD_PASSWORD == ''
         run: |
-          npx --yes supabase@2.79.2 init
-          npx --yes supabase@2.79.2 start -x studio,storage-api,imgproxy,edge-runtime,realtime,logflare,vector,supavisor,postgres-meta >/dev/null
-          eval "$(npx --yes supabase@2.79.2 status -o env 2>/dev/null | grep -E '^(API_URL|ANON_KEY|DB_URL|SERVICE_ROLE_KEY)=')"
+          npx --yes supabase@2.79.0 init
+          npx --yes supabase@2.79.0 start -x studio,storage-api,imgproxy,edge-runtime,realtime,logflare,vector,supavisor,postgres-meta >/dev/null
+          eval "$(npx --yes supabase@2.79.0 status -o env 2>/dev/null | grep -E '^(API_URL|ANON_KEY|DB_URL|SERVICE_ROLE_KEY)=')"
           for sql in database/schema.sql database/002_rpc_fix.sql database/003_classroom.sql; do psql "$DB_URL" -v ON_ERROR_STOP=1 -f "$sql"; done
           password="$(openssl rand -hex 32)"
           echo "::add-mask::$password"
