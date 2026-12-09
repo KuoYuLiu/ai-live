@@ -5,7 +5,17 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const notice=m=>{$('notice').textContent=m;clearTimeout(notice.timer);notice.timer=setTimeout(()=>$('notice').textContent='',6500)};
 let token='',refresh='',code=(query.get('code')||'').toUpperCase(),state=null,timer,epoch=0,bank=[],chosen=-1,editorDirty=false,busy=false;
 const voter=()=>{let v=localStorage.getItem('ailive-voter');if(!/^[a-f0-9]{64}$/.test(v||'')){v=Array.from(crypto.getRandomValues(new Uint8Array(32)),n=>n.toString(16).padStart(2,'0')).join('');localStorage.setItem('ailive-voter',v)}return v};
-async function request(path,body,auth=false){const headers={apikey:KEY,'Content-Type':'application/json'};if(auth&&token)headers.Authorization='Bearer '+token;const response=await fetch(URL_BASE+path,{method:'POST',headers,body:JSON.stringify(body),signal:AbortSignal.timeout(12000)});const data=await response.json();if(!response.ok)throw Error(data.message||data.error_description||data.msg||'服務暫時無法使用');return data}
+async function request(path,body,auth=false){const headers={apikey:KEY,'Content-Type':'application/json'};if(auth&&token)headers.Authorization='Bearer '+token;const response=await fetch(URL_BASE+path,{method:'POST',headers,body:JSON.stringify(body),signal:AbortSignal.timeout(12000)});const data=await response.json();if(!response.ok){
+  const message=data.message||data.error_description||data.msg;
+  const translation={
+    'Invalid login credentials':'電子郵件或密碼不正確，請確認使用講者帳號。',
+    'Email not confirmed':'此講者信箱尚未完成驗證，請聯絡活動管理員。',
+    'Activity not found':'查無活動，請確認代碼或重新掃描 QR Code。',
+    'Question closed or changed':'講者已結束或切換題目，請重新確認畫面。',
+    'Bank locked after starting':'活動已有答題紀錄或已開題，題庫已鎖定。'
+  };
+  throw Error(translation[message]||message||'服務暫時無法使用');
+}return data}
 async function rpc(op,p={},auth=false){return request('/rest/v1/rpc/ai_live',{op,p:{code,...p}},auth)}
 async function act(fn){if(busy)return;busy=true;try{await fn()}catch(e){notice(e.message)}finally{busy=false}}
 function download(name,content,type){const url=URL.createObjectURL(new Blob([content],{type}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
@@ -14,7 +24,7 @@ function joinView(){root.innerHTML='<div class="narrow"><div class="hero"><div c
 function status(s){return '<span class="status '+(s.open?'on':'')+'">'+(s.open?'● 開放答題':s.reveal?'結果公布':'等待講者')+'</span>'}
 
 const aliases=['星星','月亮','太陽','海豚','小熊','企鵝','貓咪','兔子','松鼠','雲朵','火箭','彩虹','森林','海洋','銀河','小鹿','熊貓','鯨魚','風車','燈塔'];
-function nicknameView(){root.innerHTML='<div class="narrow panel"><div class="eyebrow">PLAYER LOBBY</div><h2>選擇你的活動暱稱</h2><p>請使用活動代號，不必填寫真實姓名。</p><form id="nickform"><label>暱稱前綴</label><select id="alias">'+aliases.map(a=>'<option>'+a+'</option>').join('')+'</select><label>四位數字（請勿使用生日）</label><input id="digits" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" required value="'+String(crypto.getRandomValues(new Uint32Array(1))[0]%10000).padStart(4,'0')+'"><div class="actions"><button>加入玩家</button></div></form></div>';$('nickform').onsubmit=e=>{e.preventDefault();act(async()=>{await rpc('join',{voter:voter(),nickname:$('alias').value+$('digits').value});state=null;await poll()})}}
+function nicknameView(){root.innerHTML='<div class="narrow panel"><div class="eyebrow">PLAYER LOBBY</div><h2>選擇你的活動暱稱</h2><p>請使用活動代號，不必填寫真實姓名。</p><form id="nickform"><label for="alias">暱稱前綴</label><select id="alias">'+aliases.map(a=>'<option>'+a+'</option>').join('')+'</select><label for="digits">四位數字（請勿使用生日）</label><input id="digits" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" required value="'+String(crypto.getRandomValues(new Uint32Array(1))[0]%10000).padStart(4,'0')+'"><div class="actions"><button>加入玩家</button></div></form></div>';$('nickform').onsubmit=e=>{e.preventDefault();act(async()=>{await rpc('join',{voter:voter(),nickname:$('alias').value+$('digits').value});state=null;await poll()})}}
 function playersView(s){return '<div class="metrics"><div class="panel"><small>已加入玩家</small><div class="big">'+(s.player_count||0)+'</div></div><div class="panel"><small>本題已作答</small><div class="big">'+(s.submitted||0)+'</div></div></div><div class="chips playerlist">'+(s.players||[]).map(n=>'<span>'+esc(n)+'</span>').join('')+'</div>'}
 let audioCtx,beatTimer,beat=0,soundOn=false;
 function tone(freq,duration=.15,vol=.035){if(!audioCtx||!soundOn)return;const o=audioCtx.createOscillator(),g=audioCtx.createGain(),t=audioCtx.currentTime;o.type='sine';o.frequency.value=freq;g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol,t+.02);g.gain.exponentialRampToValueAtTime(.001,t+duration);o.connect(g);g.connect(audioCtx.destination);o.start(t);o.stop(t+duration+.03)}
@@ -68,7 +78,7 @@ async function lobby(){clearTimeout(timer);epoch++;state=null;const events=await
 async function hostOpen(c){code=c;state=null;chosen=-1;root.innerHTML=`
 <section class="classroom">
   <div class="stage-head"><h1 id="eventtitle">活動控制台</h1><button class="secondary" id="full">全螢幕</button></div>
-  <section class="panel live-stage"><div id="current"></div><div id="stats"></div>
+  <section class="panel live-stage"><div id="current"></div><details id="latejoin" hidden><summary>顯示加入資訊與玩家名單</summary><div id="joininfo"></div></details>
     <div class="stage-controls"><button id="start">開始第一題</button><button id="finish">結束作答並公布結果</button><button id="second">開始第二輪</button><button id="next">下一題 →</button><span id="completed"></span><button id="sound" class="secondary">背景音效：關</button></div>
   </section>
   <details class="panel manage"><summary>講者管理 · 題庫、審核與成果</summary>
@@ -84,7 +94,15 @@ $('finish').hidden=!s.question||s.reveal;
 $('next').hidden=!s.reveal||s.index+1>=s.size;
 $('second').hidden=s.question?.type!=='double'||s.phase!==1||!s.reveal;
 $('completed').textContent=s.reveal&&s.index+1===s.size?'已到最後一題':'';
-$('eventtitle').textContent=s.title;if(chosen<0)chosen=Math.max(0,s.index);const list=s.bank.map((q,i)=>'<button class="qitem '+(i===chosen?'active':'')+'" data-i="'+i+'">'+(i+1)+'. '+esc(q.prompt)+(i===s.index?' ●':'')+'</button>').join('');if($('questions').innerHTML!==list){$('questions').innerHTML=list;$('questions').querySelectorAll('button').forEach(b=>b.onclick=()=>{chosen=Number(b.dataset.i);hostUpdate(s)})}$('current').innerHTML=status(s)+stage(s);$('pending').innerHTML=s.pending.length?s.pending.map(p=>'<div class="moderation">第 '+p.question+' 題：'+esc(p.answer)+'<div class="actions"><button data-id="'+p.id+'" data-approval="approved">通過</button><button class="danger" data-id="'+p.id+'" data-approval="rejected">拒絕</button></div></div>').join(''):'<p class="muted">沒有待審核回答</p>';$('pending').querySelectorAll('button').forEach(b=>b.onclick=()=>act(async()=>{await rpc('moderate',{id:Number(b.dataset.id),approval:b.dataset.approval},true);await poll()}));if(!editorDirty&&document.activeElement!==$('editbank'))$('editbank').value=JSON.stringify(s.bank,null,2)}
+$('eventtitle').textContent=s.title;if(chosen<0)chosen=Math.max(0,s.index);const list=s.bank.map((q,i)=>'<button class="qitem '+(i===chosen?'active':'')+'" data-i="'+i+'">'+(i+1)+'. '+esc(q.prompt)+(i===s.index?' ●':'')+'</button>').join('');if($('questions').innerHTML!==list){$('questions').innerHTML=list;$('questions').querySelectorAll('button').forEach(b=>b.onclick=()=>{chosen=Number(b.dataset.i);hostUpdate(s)})}$('current').innerHTML=status(s)+stage(s);
+  const latejoin = $('latejoin');
+  latejoin.hidden = !s.question;
+  const showJoining = () => {
+    if (latejoin.open && state) $('joininfo').innerHTML = qrView()+playersView(state);
+  };
+  latejoin.ontoggle = showJoining;
+  showJoining();
+$('pending').innerHTML=s.pending.length?s.pending.map(p=>'<div class="moderation">第 '+p.question+' 題：'+esc(p.answer)+'<div class="actions"><button data-id="'+p.id+'" data-approval="approved">通過</button><button class="danger" data-id="'+p.id+'" data-approval="rejected">拒絕</button></div></div>').join(''):'<p class="muted">沒有待審核回答</p>';$('pending').querySelectorAll('button').forEach(b=>b.onclick=()=>act(async()=>{await rpc('moderate',{id:Number(b.dataset.id),approval:b.dataset.approval},true);await poll()}));if(!editorDirty&&document.activeElement!==$('editbank'))$('editbank').value=JSON.stringify(s.bank,null,2)}
 async function restore(){const r=sessionStorage.getItem('ailive-session');if(!r)return loginView();try{const a=await request('/auth/v1/token?grant_type=refresh_token',{refresh_token:r});token=a.access_token;refresh=a.refresh_token;sessionStorage.setItem('ailive-session',refresh);await lobby()}catch(e){sessionStorage.removeItem('ailive-session');loginView();notice(e.message)}}
 if(role==='home'){homeView()}else if(role==='host'){restore();setInterval(async()=>{if(!refresh)return;try{const a=await request('/auth/v1/token?grant_type=refresh_token',{refresh_token:refresh});token=a.access_token;refresh=a.refresh_token;sessionStorage.setItem('ailive-session',refresh)}catch(e){notice('登入已失效，請重新登入')}},20*60*1000)}else if(!/^[A-F0-9]{10}$/.test(code))joinView();else{root.innerHTML='<section class="panel"><h2>正在連線…</h2><a href="?role='+esc(role)+'">更換活動代碼</a></section>';setTimeout(poll,Math.random()*700)}
 
