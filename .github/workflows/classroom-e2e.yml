@@ -1,0 +1,34 @@
+name: Classroom browser integration
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'tests/classroom_e2e.py'
+      - '.github/workflows/classroom-e2e.yml'
+permissions:
+  contents: read
+jobs:
+  classroom:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install playwright==1.56.0
+      - name: Start isolated Supabase
+        run: |
+          npx --yes supabase@2.79.0 init
+          npx --yes supabase@2.79.0 start -x studio,storage-api,imgproxy,edge-runtime,realtime,logflare,vector,supavisor,postgres-meta >/dev/null
+          eval "$(npx --yes supabase@2.79.0 status -o env 2>/dev/null | grep -E '^(API_URL|ANON_KEY|DB_URL|SERVICE_ROLE_KEY)=')"
+          for sql in database/schema.sql database/002_rpc_fix.sql database/003_classroom.sql; do psql "$DB_URL" -v ON_ERROR_STOP=1 -f "$sql"; done
+          password="$(openssl rand -hex 32)"
+          echo "::add-mask::$password"
+          email="load@example.test"
+          jq -n --arg e "$email" --arg p "$password" '{email:$e,password:$p,email_confirm:true}' | curl -fsS -o /dev/null -X POST "$API_URL/auth/v1/admin/users" -H "apikey: $SERVICE_ROLE_KEY" -H "Authorization: Bearer $SERVICE_ROLE_KEY" -H 'Content-Type: application/json' --data-binary @-
+          echo "TEST_URL=$API_URL" >> "$GITHUB_ENV"
+          echo "TEST_KEY=$ANON_KEY" >> "$GITHUB_ENV"
+          echo "LOAD_EMAIL=$email" >> "$GITHUB_ENV"
+          echo "LOAD_PASSWORD=$password" >> "$GITHUB_ENV"
+      - name: Test classroom against real Auth and RPC
+        run: |
+          python -m http.server 8765 --bind 127.0.0.1 >/dev/null 2>&1 &
+          python tests/classroom_e2e.py
